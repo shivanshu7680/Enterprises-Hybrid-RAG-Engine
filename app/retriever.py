@@ -1,13 +1,27 @@
 from collections import Counter
 from typing import List, Tuple
 
+from fastembed import TextEmbedding
 from fastembed.rerank.cross_encoder import TextCrossEncoder
 from langchain_chroma import Chroma
-from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 
 from app.config import settings
+
+
+class LightEmbeddings(Embeddings):
+    """fastembed ko seedha use karne wala chhota wrapper."""
+
+    def __init__(self, model_name: str):
+        self.model = TextEmbedding(model_name=model_name, threads=1)
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [v.tolist() for v in self.model.embed(texts, batch_size=8)]
+
+    def embed_query(self, text: str) -> List[float]:
+        return self.embed_documents([text])[0]
 
 
 class HybridRetriever:
@@ -18,11 +32,7 @@ class HybridRetriever:
         if "/" not in embed_model:  # fastembed ko poora naam chahiye
             embed_model = f"sentence-transformers/{embed_model}"
 
-        self.embeddings = FastEmbedEmbeddings(
-            model_name=embed_model,
-            threads=1,
-            batch_size=8,
-        )
+        self.embeddings = LightEmbeddings(embed_model)
         self.vs = Chroma(
             collection_name=settings.COLLECTION,
             embedding_function=self.embeddings,
