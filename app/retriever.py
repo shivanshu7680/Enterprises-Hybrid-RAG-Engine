@@ -1,11 +1,11 @@
 from collections import Counter
 from typing import List, Tuple
 
+from fastembed.rerank.cross_encoder import TextCrossEncoder
 from langchain_chroma import Chroma
+from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
-from langchain_huggingface import HuggingFaceEmbeddings
-from sentence_transformers import CrossEncoder
 
 from app.config import settings
 
@@ -14,16 +14,25 @@ class HybridRetriever:
     """Dense (ChromaDB) + Sparse (BM25) -> RRF fusion -> CrossEncoder rerank -> score filter."""
 
     def __init__(self):
-        self.embeddings = HuggingFaceEmbeddings(
-            model_name=settings.EMBEDDING_MODEL,
-            encode_kwargs={"normalize_embeddings": True},
+        embed_model = settings.EMBEDDING_MODEL
+        if "/" not in embed_model:  # fastembed ko poora naam chahiye
+            embed_model = f"sentence-transformers/{embed_model}"
+
+        self.embeddings = FastEmbedEmbeddings(
+            model_name=embed_model,
+            threads=1,
+            batch_size=8,
         )
         self.vs = Chroma(
             collection_name=settings.COLLECTION,
             embedding_function=self.embeddings,
             persist_directory=settings.CHROMA_DIR,
         )
-        self.reranker = CrossEncoder(settings.RERANK_MODEL)
+        # ms-marco MiniLM ka ONNX version
+        self.reranker = TextCrossEncoder(
+            model_name="Xenova/ms-marco-MiniLM-L-6-v2",
+            threads=1,
+        )
         self.bm25 = None
         self._rebuild_bm25()
 
@@ -76,7 +85,7 @@ class HybridRetriever:
         if not fused:
             return []
 
-        scores = self.reranker.predict([(query, d.page_content) for d in fused])
+        scores = list(self.reranker.rerank(query, [d.page_content for d in fused], batch_size=8))
         ranked = sorted(zip(fused, scores), key=lambda x: x[1], reverse=True)[:top_n]
         # Drop irrelevant chunks: if nothing is relevant, return an empty list -> "not found"
         return [(d, float(s)) for d, s in ranked if s >= settings.MIN_RERANK_SCORE]
