@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Literal
 
 from fastapi import Depends, FastAPI, File, HTTPException, Security, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,7 @@ def get_retriever() -> HybridRetriever:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
     get_retriever()  # load models at startup
     yield
 
@@ -94,6 +95,11 @@ def _line(obj: dict) -> str:
 
 
 # ---------------------------------------------------------------- endpoints
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse(url="/docs")
+
+
 @app.get("/health")
 def health():
     return {
